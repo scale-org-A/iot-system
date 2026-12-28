@@ -1,0 +1,1500 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "name": "IoTeca IoT Platform — API Tests",
+    "description": "Complete API test suite covering authentication, project management, data ingestion, device management, alert rules, data query, admin stats, and EMQX webhooks.\n\n**Run order:** Execute folders top-to-bottom. Variables are set automatically by test scripts.\n\n**Timeliness:** Every request asserts response time < 500 ms.\n\n**Auth:** Folder 1 (Auth) sets `access_token` and `refresh_token`. Folder 3 (API Keys) sets `api_key_full`. Ingest requests use the API key; all other protected requests use the JWT.\n\n**Async note:** Folders 5 (Devices) and 7 (Data Query) depend on Kafka consumers having processed ingest messages. Allow a few seconds after running folder 4 before running these.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8080", "type": "string" },
+    { "key": "test_email",       "value": "", "type": "string" },
+    { "key": "test_password",    "value": "TestPassword123!", "type": "string" },
+    { "key": "access_token",     "value": "", "type": "string" },
+    { "key": "refresh_token",    "value": "", "type": "string" },
+    { "key": "user_id",          "value": "", "type": "string" },
+    { "key": "project_id",       "value": "", "type": "string" },
+    { "key": "api_key_id",       "value": "", "type": "string" },
+    { "key": "api_key_full",     "value": "", "type": "string" },
+    { "key": "device_id",        "value": "sensor_ke_001", "type": "string" },
+    { "key": "alert_rule_id",          "value": "", "type": "string" },
+    { "key": "metric_name",            "value": "temperature", "type": "string" },
+    { "key": "emqx_internal_secret",   "value": "changeme-emqx-internal-secret", "type": "string" },
+    { "key": "mqtt_bridge_url",         "value": "http://localhost:8090", "type": "string" }
+  ],
+
+  "item": [
+
+    {
+      "name": "1 — Authentication",
+      "item": [
+
+        {
+          "name": "Register new user",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ts = Date.now();",
+                  "pm.collectionVariables.set('test_email', `iot_tester_${ts}@ioteca.io`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Auth response schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r).to.have.all.keys('accessToken','refreshToken','tokenType','expiresIn','userId','email','role');",
+                  "    pm.expect(r.tokenType).to.equal('Bearer');",
+                  "    pm.expect(r.accessToken).to.be.a('string').with.lengthOf.above(20);",
+                  "    pm.expect(r.refreshToken).to.be.a('string').with.lengthOf.above(20);",
+                  "    pm.expect(r.expiresIn).to.be.a('number').and.above(0);",
+                  "    pm.expect(r.userId).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(r.email).to.equal(pm.collectionVariables.get('test_email'));",
+                  "    pm.expect(r.role).to.equal('USER');",
+                  "});",
+                  "pm.test('Sets auth tokens in collection variables', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token',  r.accessToken);",
+                  "    pm.collectionVariables.set('refresh_token', r.refreshToken);",
+                  "    pm.collectionVariables.set('user_id',       r.userId);",
+                  "    pm.expect(pm.collectionVariables.get('access_token')).to.not.be.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\",\n  \"fullName\": \"IoT Tester\",\n  \"country\": \"KE\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/register", "host": ["{{base_url}}"], "path": ["api","v1","auth","register"] }
+          }
+        },
+
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Auth response schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.accessToken).to.be.a('string').with.lengthOf.above(20);",
+                  "    pm.expect(r.refreshToken).to.be.a('string').with.lengthOf.above(20);",
+                  "    pm.expect(r.tokenType).to.equal('Bearer');",
+                  "    pm.expect(r.expiresIn).to.be.a('number').and.above(0);",
+                  "    pm.expect(r.role).to.equal('USER');",
+                  "});",
+                  "pm.test('Refreshes tokens in collection variables', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token',  r.accessToken);",
+                  "    pm.collectionVariables.set('refresh_token', r.refreshToken);",
+                  "    pm.collectionVariables.set('user_id',       r.userId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/login", "host": ["{{base_url}}"], "path": ["api","v1","auth","login"] }
+          }
+        },
+
+        {
+          "name": "Get current user (/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('User profile schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r).to.include.all.keys('id','email','role','emailVerified','createdAt');",
+                  "    pm.expect(r.id).to.equal(pm.collectionVariables.get('user_id'));",
+                  "    pm.expect(r.email).to.equal(pm.collectionVariables.get('test_email'));",
+                  "    pm.expect(r.role).to.equal('USER');",
+                  "    pm.expect(r.emailVerified).to.be.a('boolean');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/auth/me", "host": ["{{base_url}}"], "path": ["api","v1","auth","me"] }
+          }
+        },
+
+        {
+          "name": "Refresh access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns new access token', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.accessToken).to.be.a('string').with.lengthOf.above(20);",
+                  "    pm.expect(r.tokenType).to.equal('Bearer');",
+                  "    pm.collectionVariables.set('access_token', r.accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refresh_token}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/refresh", "host": ["{{base_url}}"], "path": ["api","v1","auth","refresh"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "2 — Projects (api-gateway :8080)",
+      "item": [
+
+        {
+          "name": "Create project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Project schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.id).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(r.name).to.equal('Nairobi Greenhouse Monitor');",
+                  "    pm.expect(r.region).to.equal('af-ke-1');",
+                  "    pm.expect(r.environment).to.equal('production');",
+                  "    pm.expect(r.isActive).to.be.true;",
+                  "    pm.expect(r.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test('Sets project_id variable', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('project_id', r.id);",
+                  "    pm.expect(pm.collectionVariables.get('project_id')).to.not.be.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Nairobi Greenhouse Monitor\",\n  \"description\": \"Monitors temperature, humidity, and soil moisture across greenhouse sections\",\n  \"environment\": \"production\",\n  \"region\": \"af-ke-1\",\n  \"timezone\": \"Africa/Nairobi\",\n  \"expectedDeviceCount\": 10,\n  \"declaredSendIntervalS\": 30,\n  \"dataFormat\": \"json\",\n  \"alertEmail\": \"alerts@greenhouse.co.ke\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/projects", "host": ["{{base_url}}"], "path": ["api","v1","projects"] }
+          }
+        },
+
+        {
+          "name": "List projects",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns array containing newly created project', () => {",
+                  "    const projects = pm.response.json();",
+                  "    pm.expect(projects).to.be.an('array').with.lengthOf.at.least(1);",
+                  "    const project = projects.find(p => p.id === pm.collectionVariables.get('project_id'));",
+                  "    pm.expect(project).to.not.be.undefined;",
+                  "    pm.expect(project.isActive).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects", "host": ["{{base_url}}"], "path": ["api","v1","projects"] }
+          }
+        },
+
+        {
+          "name": "Get project by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Project ID matches requested ID', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.id).to.equal(pm.collectionVariables.get('project_id'));",
+                  "    pm.expect(r.userId).to.equal(pm.collectionVariables.get('user_id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}"] }
+          }
+        },
+
+        {
+          "name": "Update project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Updated fields are reflected', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.description).to.include('v2');",
+                  "    pm.expect(r.alertEmail).to.equal('ops@greenhouse.co.ke');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Nairobi Greenhouse Monitor\",\n  \"description\": \"Updated description v2 — added soil moisture sensors\",\n  \"alertEmail\": \"ops@greenhouse.co.ke\",\n  \"alertWebhookUrl\": \"https://hooks.greenhouse.co.ke/alerts\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "3 — API Keys (auth-service :8081)",
+      "item": [
+
+        {
+          "name": "Create API key for project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('API key creation response schema', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.id).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(r.projectId).to.equal(pm.collectionVariables.get('project_id'));",
+                  "    pm.expect(r.fullKey).to.be.a('string').and.match(/^ioteca_live_[a-z0-9]{8}_[A-Za-z0-9_-]+$/);",
+                  "    pm.expect(r.keyPrefix).to.have.lengthOf.at.most(20);",
+                  "    pm.expect(r.environment).to.equal('live');",
+                  "    pm.expect(r.scopes).to.include('ingest');",
+                  "});",
+                  "pm.test('fullKey starts with platform prefix', () => {",
+                  "    pm.expect(pm.response.json().fullKey).to.startWith('ioteca_');",
+                  "});",
+                  "pm.test('Stores key in collection variables (shown once only)', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('api_key_id',   r.id);",
+                  "    pm.collectionVariables.set('api_key_full', r.fullKey);",
+                  "    pm.expect(pm.collectionVariables.get('api_key_full')).to.startWith('ioteca_');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{project_id}}\",\n  \"name\": \"Main sensor cluster\",\n  \"environment\": \"live\",\n  \"scopes\": [\"ingest\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/keys", "host": ["{{base_url}}"], "path": ["api","v1","keys"] }
+          }
+        },
+
+        {
+          "name": "List API keys for project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns array with created key', () => {",
+                  "    const keys = pm.response.json();",
+                  "    pm.expect(keys).to.be.an('array').with.lengthOf.at.least(1);",
+                  "    const key = keys.find(k => k.id === pm.collectionVariables.get('api_key_id'));",
+                  "    pm.expect(key).to.not.be.undefined;",
+                  "    pm.expect(key.isActive).to.be.true;",
+                  "    pm.expect(key.fullKey).to.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/keys?projectId={{project_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","keys"],
+              "query": [{ "key": "projectId", "value": "{{project_id}}" }]
+            }
+          }
+        },
+
+        {
+          "name": "Validate API key (internal — used by api-gateway)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns valid key info', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.valid).to.be.true;",
+                  "    pm.expect(r.projectId).to.equal(pm.collectionVariables.get('project_id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/internal/emqx/key/validate?key={{api_key_full}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","internal","emqx","key","validate"],
+              "query": [{ "key": "key", "value": "{{api_key_full}}" }]
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "4 — Data Ingestion (api-gateway :8080)",
+      "description": "These requests use the API key (not a JWT) — simulating actual device behaviour.",
+      "item": [
+
+        {
+          "name": "Single ingest — temperature + humidity reading",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response body is empty (fire-and-forget)', () => {",
+                  "    pm.expect(pm.response.text()).to.have.lengthOf(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key_full}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_id\": \"{{device_id}}\",\n  \"timestamp\": {{$timestamp}}000,\n  \"metrics\": {\n    \"temperature\": 26.4,\n    \"humidity\": 71.3,\n    \"battery_v\": 3.85,\n    \"soil_moisture\": 42.1\n  },\n  \"tags\": {\n    \"location\": \"greenhouse_north\",\n    \"section\": \"A3\",\n    \"firmware\": \"v1.2.3\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest", "host": ["{{base_url}}"], "path": ["api","v1","ingest"] }
+          }
+        },
+
+        {
+          "name": "Single ingest — anomaly reading (triggers alert rule if configured)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key_full}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_id\": \"{{device_id}}\",\n  \"metrics\": {\n    \"temperature\": 41.2,\n    \"humidity\": 98.5\n  },\n  \"tags\": { \"location\": \"greenhouse_north\", \"note\": \"anomaly_test\" }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest", "host": ["{{base_url}}"], "path": ["api","v1","ingest"] }
+          }
+        },
+
+        {
+          "name": "Batch ingest — 3 devices, multiple metrics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Batch response schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r).to.have.all.keys('accepted','total');",
+                  "    pm.expect(r.total).to.equal(3);",
+                  "    pm.expect(r.accepted).to.be.a('number').and.at.most(3);",
+                  "});",
+                  "pm.test('All 3 messages were accepted', () => {",
+                  "    pm.expect(pm.response.json().accepted).to.equal(3);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key_full}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"device_id\": \"sensor_ke_001\",\n    \"timestamp\": {{$timestamp}}000,\n    \"metrics\": { \"temperature\": 24.5, \"humidity\": 63.2, \"battery_v\": 3.7 },\n    \"tags\": { \"location\": \"section_A\", \"firmware\": \"v1.2.3\" }\n  },\n  {\n    \"device_id\": \"sensor_ke_002\",\n    \"timestamp\": {{$timestamp}}000,\n    \"metrics\": { \"temperature\": 25.1, \"humidity\": 68.0, \"soil_moisture\": 38.5 },\n    \"tags\": { \"location\": \"section_B\", \"firmware\": \"v1.2.3\" }\n  },\n  {\n    \"device_id\": \"sensor_ke_003\",\n    \"timestamp\": {{$timestamp}}000,\n    \"metrics\": { \"temperature\": 23.8, \"humidity\": 71.5, \"lux\": 1240.0 },\n    \"tags\": { \"location\": \"section_C\", \"firmware\": \"v1.3.0\" }\n  }\n]",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest/batch", "host": ["{{base_url}}"], "path": ["api","v1","ingest","batch"] }
+          }
+        },
+
+        {
+          "name": "Batch ingest — reject oversized batch (101 items)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const batch = Array.from({length: 101}, (_, i) => ({",
+                  "    device_id: `flood_sensor_${i}`,",
+                  "    metrics: { value: Math.random() * 100 }",
+                  "}));",
+                  "pm.variables.set('oversized_batch', JSON.stringify(batch));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400 Bad Request for oversized batch', () => pm.response.to.have.status(400));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Error message mentions batch size limit', () => {",
+                  "    pm.expect(pm.response.json().error).to.include('100');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key_full}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{{oversized_batch}}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest/batch", "host": ["{{base_url}}"], "path": ["api","v1","ingest","batch"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "5 — Devices (api-gateway :8080)",
+      "description": "Devices are auto-registered on first ingest. Allow a few seconds after the ingest tests for Kafka consumption and TimescaleDB writes to complete.",
+      "item": [
+
+        {
+          "name": "List devices for project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response is an array', () => pm.expect(pm.response.json()).to.be.an('array'));",
+                  "pm.test('Ingested device appears (async — may be empty if Kafka not yet consumed)', () => {",
+                  "    const devices = pm.response.json();",
+                  "    if (devices.length > 0) {",
+                  "        const device = devices[0];",
+                  "        pm.expect(device.projectId).to.equal(pm.collectionVariables.get('project_id'));",
+                  "        pm.expect(device.deviceId).to.be.a('string').and.not.empty;",
+                  "        pm.expect(device.isActive).to.be.true;",
+                  "        pm.collectionVariables.set('device_id', device.deviceId);",
+                  "    } else {",
+                  "        console.warn('No devices yet — re-run after Kafka consumers have processed the ingest messages');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/devices", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","devices"] }
+          }
+        },
+
+        {
+          "name": "Get single device",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Device schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.id).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(r.projectId).to.equal(pm.collectionVariables.get('project_id'));",
+                  "    pm.expect(r.deviceId).to.equal(pm.collectionVariables.get('device_id'));",
+                  "    pm.expect(r.isActive).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/devices/{{device_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","devices","{{device_id}}"] }
+          }
+        },
+
+        {
+          "name": "Update device metadata",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Updated fields are reflected', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.name).to.equal('Greenhouse North A3');",
+                  "    pm.expect(r.locationLabel).to.equal('Section A — Row 3');",
+                  "    pm.expect(r.latitude).to.be.closeTo(-1.2921, 0.001);",
+                  "    pm.expect(r.longitude).to.be.closeTo(36.8219, 0.001);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Greenhouse North A3\",\n  \"locationLabel\": \"Section A — Row 3\",\n  \"latitude\": -1.2921,\n  \"longitude\": 36.8219,\n  \"tags\": { \"zone\": \"north\", \"crop\": \"tomatoes\" }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/devices/{{device_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","devices","{{device_id}}"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "6 — Alert Rules (api-gateway :8080)",
+      "item": [
+
+        {
+          "name": "Create alert rule — temperature high",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Alert rule schema is valid', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.id).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(r.projectId).to.equal(pm.collectionVariables.get('project_id'));",
+                  "    pm.expect(r.metricName).to.equal('temperature');",
+                  "    pm.expect(r.condition).to.equal('gt');",
+                  "    pm.expect(r.threshold).to.equal(35.0);",
+                  "    pm.expect(r.isActive).to.be.true;",
+                  "    pm.collectionVariables.set('alert_rule_id', r.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"High temperature alert\",\n  \"metricName\": \"temperature\",\n  \"condition\": \"gt\",\n  \"threshold\": 35.0,\n  \"notificationChannels\": [\"email\"],\n  \"suppressionWindowS\": 300\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/alert-rules", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","alert-rules"] }
+          }
+        },
+
+        {
+          "name": "List alert rules",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns array with created rule', () => {",
+                  "    const rules = pm.response.json();",
+                  "    pm.expect(rules).to.be.an('array').with.lengthOf.at.least(1);",
+                  "    const rule = rules.find(r => r.id === pm.collectionVariables.get('alert_rule_id'));",
+                  "    pm.expect(rule).to.not.be.undefined;",
+                  "    pm.expect(rule.isActive).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/alert-rules", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","alert-rules"] }
+          }
+        },
+
+        {
+          "name": "Update alert rule — raise threshold",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Threshold updated', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.threshold).to.equal(38.0);",
+                  "    pm.expect(r.name).to.equal('High temperature alert — revised');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"High temperature alert — revised\",\n  \"metricName\": \"temperature\",\n  \"condition\": \"gt\",\n  \"threshold\": 38.0,\n  \"notificationChannels\": [\"email\"],\n  \"suppressionWindowS\": 600\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/alert-rules/{{alert_rule_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","alert-rules","{{alert_rule_id}}"] }
+          }
+        },
+
+        {
+          "name": "Delete (deactivate) alert rule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204 No Content', () => pm.response.to.have.status(204));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response body is empty', () => pm.expect(pm.response.text()).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/alert-rules/{{alert_rule_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","alert-rules","{{alert_rule_id}}"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "7 — Data Query (api-gateway :8080)",
+      "description": "Query time-series sensor data. Run after folder 4 (Ingestion) and allow a few seconds for Kafka consumption.",
+      "item": [
+
+        {
+          "name": "List available metrics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns array of metric names', () => {",
+                  "    const metrics = pm.response.json();",
+                  "    pm.expect(metrics).to.be.an('array');",
+                  "    if (metrics.length > 0) {",
+                  "        pm.expect(metrics[0]).to.be.a('string');",
+                  "        pm.collectionVariables.set('metric_name', metrics[0]);",
+                  "        console.log('Available metrics:', metrics.join(', '));",
+                  "    } else {",
+                  "        console.warn('No metrics yet — re-run after ingest tests have been processed by Kafka');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}/data/metrics", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}","data","metrics"] }
+          }
+        },
+
+        {
+          "name": "List available metrics — filter by device",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Returns array', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/projects/{{project_id}}/data/metrics?deviceId={{device_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","projects","{{project_id}}","data","metrics"],
+              "query": [{ "key": "deviceId", "value": "{{device_id}}" }]
+            }
+          }
+        },
+
+        {
+          "name": "Query time-series data — last 24 hours",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const to   = new Date();",
+                  "const from = new Date(to.getTime() - 24 * 60 * 60 * 1000);",
+                  "pm.variables.set('from_ts', from.toISOString());",
+                  "pm.variables.set('to_ts',   to.toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response has points array', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r).to.have.property('points');",
+                  "    pm.expect(r.points).to.be.an('array');",
+                  "    if (r.points.length > 0) {",
+                  "        const p = r.points[0];",
+                  "        pm.expect(p).to.have.property('time');",
+                  "        pm.expect(p).to.have.property('avg_value').that.is.a('number');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/projects/{{project_id}}/data?metric={{metric_name}}&from={{from_ts}}&to={{to_ts}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","projects","{{project_id}}","data"],
+              "query": [
+                { "key": "metric", "value": "{{metric_name}}" },
+                { "key": "from",   "value": "{{from_ts}}" },
+                { "key": "to",     "value": "{{to_ts}}" }
+              ]
+            }
+          }
+        },
+
+        {
+          "name": "Query time-series data — specific device",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const to   = new Date();",
+                  "const from = new Date(to.getTime() - 6 * 60 * 60 * 1000);",
+                  "pm.variables.set('from_ts', from.toISOString());",
+                  "pm.variables.set('to_ts',   to.toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/projects/{{project_id}}/data?metric={{metric_name}}&from={{from_ts}}&to={{to_ts}}&deviceId={{device_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","projects","{{project_id}}","data"],
+              "query": [
+                { "key": "metric",   "value": "{{metric_name}}" },
+                { "key": "from",     "value": "{{from_ts}}" },
+                { "key": "to",       "value": "{{to_ts}}" },
+                { "key": "deviceId", "value": "{{device_id}}" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "8 — Admin (api-gateway :8080)",
+      "description": "Admin-only endpoints. Requires a user with ROLE_ADMIN. These will return 403 for regular users.",
+      "item": [
+
+        {
+          "name": "Get platform stats",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK or 403 Forbidden', () => {",
+                  "    pm.expect([200, 403]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Stats schema is valid', () => {",
+                  "        const r = pm.response.json();",
+                  "        pm.expect(r).to.include.all.keys('totalUsers','totalProjects','totalDevices','totalAlertRules','messagesLast24h');",
+                  "        pm.expect(r.totalUsers).to.be.a('number').and.at.least(0);",
+                  "        pm.expect(r.totalProjects).to.be.a('number').and.at.least(0);",
+                  "        pm.expect(r.messagesLast24h).to.be.a('number').and.at.least(0);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/admin/stats", "host": ["{{base_url}}"], "path": ["api","v1","admin","stats"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "9 — Security Tests",
+      "description": "Validates that protected resources correctly reject unauthenticated and unauthorized requests.",
+      "item": [
+
+        {
+          "name": "Reject — no Authorization header",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 403 without auth header', () => {",
+                  "    pm.expect([401, 403]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/projects", "host": ["{{base_url}}"], "path": ["api","v1","projects"] }
+          }
+        },
+
+        {
+          "name": "Reject — malformed Bearer token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 403 for invalid token', () => {",
+                  "    pm.expect([401, 403]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer this.is.not.a.valid.jwt" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects", "host": ["{{base_url}}"], "path": ["api","v1","projects"] }
+          }
+        },
+
+        {
+          "name": "Reject — expired / invalid refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400 or 401 for invalid refresh token', () => {",
+                  "    pm.expect([400, 401]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlLXVzZXIiLCJ0eXBlIjoicmVmcmVzaCIsImV4cCI6MX0.invalidsig\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/refresh", "host": ["{{base_url}}"], "path": ["api","v1","auth","refresh"] }
+          }
+        },
+
+        {
+          "name": "Reject — wrong project ID (cross-tenant isolation)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403 Forbidden for another user\\'s project', () => {",
+                  "    pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/00000000-0000-0000-0000-000000000001", "host": ["{{base_url}}"], "path": ["api","v1","projects","00000000-0000-0000-0000-000000000001"] }
+          }
+        },
+
+        {
+          "name": "Reject — ingest with revoked API key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 403 for revoked key', () => {",
+                  "    pm.expect([401, 403]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer ioteca_live_00000000_fakekeythatdoesnotexist" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_id\": \"hacker_device\",\n  \"metrics\": { \"temperature\": 99.9 }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest", "host": ["{{base_url}}"], "path": ["api","v1","ingest"] }
+          }
+        },
+
+        {
+          "name": "Reject — duplicate registration (same email)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400 for duplicate email', () => pm.response.to.have.status(400));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Error message mentions email already registered', () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.detail || r.message || JSON.stringify(r)).to.match(/email|already|registered/i);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"AnotherPassword99!\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/register", "host": ["{{base_url}}"], "path": ["api","v1","auth","register"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "10 — EMQX Webhooks (internal — auth-service :8081)",
+      "description": "These endpoints are called by EMQX on every device connect/publish. They are on the internal Docker network; use localhost in dev.",
+      "item": [
+
+        {
+          "name": "Auth webhook — ALLOW (valid API key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Result is allow', () => {",
+                  "    pm.expect(pm.response.json().result).to.equal('allow');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{project_id}}\",\n  \"password\": \"{{api_key_full}}\",\n  \"clientid\": \"{{device_id}}\",\n  \"peerhost\": \"196.201.214.5\",\n  \"proto_name\": \"MQTT\",\n  \"mountpoint\": null\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/internal/emqx/auth", "host": ["{{base_url}}"], "path": ["api","internal","emqx","auth"] }
+          }
+        },
+
+        {
+          "name": "Auth webhook — DENY (wrong API key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Result is deny for invalid key', () => {",
+                  "    pm.expect(pm.response.json().result).to.equal('deny');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{project_id}}\",\n  \"password\": \"ioteca_live_badbadbad_thiskeyiscompletelyfake\",\n  \"clientid\": \"evil_device\",\n  \"peerhost\": \"1.2.3.4\",\n  \"proto_name\": \"MQTT\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/internal/emqx/auth", "host": ["{{base_url}}"], "path": ["api","internal","emqx","auth"] }
+          }
+        },
+
+        {
+          "name": "ACL webhook — ALLOW publish on own project topic",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('ACL grants publish to own project topic', () => {",
+                  "    pm.expect(pm.response.json().result).to.equal('allow');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{project_id}}\",\n  \"clientid\": \"{{device_id}}\",\n  \"topic\": \"ioteca/{{project_id}}/{{device_id}}/environment\",\n  \"action\": \"publish\",\n  \"peerhost\": \"196.201.214.5\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/internal/emqx/acl", "host": ["{{base_url}}"], "path": ["api","internal","emqx","acl"] }
+          }
+        },
+
+        {
+          "name": "ACL webhook — DENY publish to another project topic",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('ACL denies publish to a different project topic', () => {",
+                  "    pm.expect(pm.response.json().result).to.equal('deny');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{project_id}}\",\n  \"clientid\": \"{{device_id}}\",\n  \"topic\": \"ioteca/00000000-0000-0000-0000-999999999999/{{device_id}}/environment\",\n  \"action\": \"publish\",\n  \"peerhost\": \"196.201.214.5\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/internal/emqx/acl", "host": ["{{base_url}}"], "path": ["api","internal","emqx","acl"] }
+          }
+        },
+
+        {
+          "name": "ACL webhook — DENY subscribe (only server-side consumers subscribe)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Devices cannot subscribe — only server consumers can', () => {",
+                  "    pm.expect(pm.response.json().result).to.equal('deny');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{project_id}}\",\n  \"clientid\": \"{{device_id}}\",\n  \"topic\": \"ioteca/{{project_id}}/{{device_id}}/environment\",\n  \"action\": \"subscribe\",\n  \"peerhost\": \"196.201.214.5\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/internal/emqx/acl", "host": ["{{base_url}}"], "path": ["api","internal","emqx","acl"] }
+          }
+        },
+
+        {
+          "name": "MQTT webhook bridge — ingest via EMQX rule engine (valid secret)",
+          "description": "Simulates the POST that EMQX's rule engine sends to mqtt-bridge after a device publishes on ioteca/#. The bridge verifies the X-EMQX-Secret header and publishes directly to Kafka.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response body is empty', () => pm.expect(pm.response.text()).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",   "value": "application/json" },
+              { "key": "X-EMQX-Secret", "value": "{{emqx_internal_secret}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_id\": \"{{project_id}}\",\n  \"payload\": {\n    \"device_id\": \"{{device_id}}\",\n    \"timestamp\": null,\n    \"metrics\": {\n      \"temperature\": 26.1,\n      \"humidity\": 58.4\n    },\n    \"tags\": { \"source\": \"postman-mqtt-sim\" }\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{mqtt_bridge_url}}/ingest", "host": ["{{mqtt_bridge_url}}"], "path": ["ingest"] }
+          }
+        },
+
+        {
+          "name": "MQTT webhook bridge — rejected with wrong secret",
+          "description": "Confirms that mqtt-bridge returns 401 when the X-EMQX-Secret header does not match EMQX_INTERNAL_SECRET.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",   "value": "application/json" },
+              { "key": "X-EMQX-Secret", "value": "this-is-the-wrong-secret" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_id\": \"{{project_id}}\",\n  \"payload\": {\n    \"device_id\": \"{{device_id}}\",\n    \"metrics\": { \"temperature\": 99.9 }\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{mqtt_bridge_url}}/ingest", "host": ["{{mqtt_bridge_url}}"], "path": ["ingest"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "11 — Cleanup",
+      "description": "Revoke the API key and soft-delete the project. Run last.",
+      "item": [
+
+        {
+          "name": "Revoke API key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204 No Content', () => pm.response.to.have.status(204));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Response body is empty', () => pm.expect(pm.response.text()).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/keys/{{api_key_id}}?reason=Test+cleanup",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","keys","{{api_key_id}}"],
+              "query": [{ "key": "reason", "value": "Test cleanup" }]
+            }
+          }
+        },
+
+        {
+          "name": "Verify API key is no longer valid (ingest rejected)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 403 after key revocation', () => {",
+                  "    pm.expect([401, 403]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key_full}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"device_id\": \"post_revoke\", \"metrics\": { \"test\": 1 } }",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/ingest", "host": ["{{base_url}}"], "path": ["api","v1","ingest"] }
+          }
+        },
+
+        {
+          "name": "Delete project (soft-delete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204 No Content', () => pm.response.to.have.status(204));",
+                  "pm.test('Response time < 500ms', () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "pm.test('Clears collection variables', () => {",
+                  "    pm.collectionVariables.set('project_id', '');",
+                  "    pm.collectionVariables.set('api_key_id', '');",
+                  "    pm.collectionVariables.set('api_key_full', '');",
+                  "    pm.expect(pm.collectionVariables.get('project_id')).to.be.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": { "raw": "{{base_url}}/api/v1/projects/{{project_id}}", "host": ["{{base_url}}"], "path": ["api","v1","projects","{{project_id}}"] }
+          }
+        }
+      ]
+    }
+
+  ]
+}
